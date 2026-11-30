@@ -1,0 +1,60 @@
+{
+  "version": 2,
+  "wallpaper": {
+    "default_url": "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240",
+    "browser": "auto",
+    "recent_urls": [
+      "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240"
+    ]
+  },
+  "sound": {
+    "enabled": true
+  },
+  "screens": {
+    "\\\\.\\DISPLAY1": {
+      "enabled": true,
+      "sound": false,
+      "url": ""
+    },
+    "\\\\.\\DISPLAY2": {
+      "enabled": true,
+      "sound": false,
+      "url": ""
+    },
+    "\\\\.\\DISPLAY3": {
+      "enabled": true,
+      "sound": true,
+      "url": ""
+    }
+  },
+  "behavior": {
+    "respect_taskbar": true,
+    "hide_titlebar": true,
+    "titlebar_height": 0,
+    "forward_mouse": true,
+    "forward_keyboard": true,
+    "keep_awake": true,
+    "never_pause": true,
+    "ignore_icons": true,
+    "follow_audio_device": true
+  },
+  "startup": {
+    "auto_start": true,
+    "start_minimized": true,
+    "minimize_to_tray": true,
+    "delay_seconds": 3
+  },
+  "window": {
+    "geometry": "860x680+520+108",
+    "last_screen": "\\\\.\\DISPLAY3",
+    "log_open": true,
+    "log_keep_lines": 200
+  },
+  "advanced": {
+    "profile_dir": "",
+    "extra_browser_args": [],
+    "load_delay_seconds": 1.0,
+    "startup_timeout_seconds": 20,
+    "log_file": "DeskWallpaper.log"
+  }
+}

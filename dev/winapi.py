@@ -493,6 +493,72 @@ def _hold_back(vk):
     return vk in (CTRL_EDIT_VKS if ctrl else TYPING_VKS)
 
 
+# ---- keyboard through DevTools (Input.dispatchKeyEvent): no window focus needed, like the mouse
+KEY_NAMES = {0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x1B: "Escape", 0x20: " ",
+             0x21: "PageUp", 0x22: "PageDown", 0x23: "End", 0x24: "Home", 0x25: "ArrowLeft",
+             0x26: "ArrowUp", 0x27: "ArrowRight", 0x28: "ArrowDown", 0x2D: "Insert",
+             0x2E: "Delete", 0x10: "Shift", 0x11: "Control", 0x12: "Alt", 0x14: "CapsLock"}
+KEY_CODES = {0x08: "Backspace", 0x09: "Tab", 0x0D: "Enter", 0x1B: "Escape", 0x20: "Space",
+             0x21: "PageUp", 0x22: "PageDown", 0x23: "End", 0x24: "Home", 0x25: "ArrowLeft",
+             0x26: "ArrowUp", 0x27: "ArrowRight", 0x28: "ArrowDown", 0x2D: "Insert",
+             0x2E: "Delete", 0xBA: "Semicolon", 0xBB: "Equal", 0xBC: "Comma", 0xBD: "Minus",
+             0xBE: "Period", 0xBF: "Slash", 0xC0: "Backquote", 0xDB: "BracketLeft",
+             0xDC: "Backslash", 0xDD: "BracketRight", 0xDE: "Quote"}
+CTRL_COMMANDS = {ord("A"): "selectAll", ord("C"): "copy", ord("V"): "paste",
+                 ord("X"): "cut", ord("Z"): "undo", ord("Y"): "redo"}
+user32.ToUnicodeEx.argtypes = [wt.UINT, wt.UINT, ctypes.c_void_p, wt.LPWSTR, ctypes.c_int,
+                               wt.UINT, wt.HKL]
+user32.ToUnicodeEx.restype = ctypes.c_int
+user32.GetKeyboardLayout.argtypes = [wt.DWORD]
+user32.GetKeyboardLayout.restype = wt.HKL
+
+
+def _typed_text(vk, scan):
+    """The character this key types right now ('' for none), using the real modifier state."""
+    state = (ctypes.c_ubyte * 256)()
+    for key in (0x10, 0x11, 0x12, 0xA0, 0xA1, 0xA2, 0xA3, 0xA4, 0xA5):
+        if user32.GetAsyncKeyState(key) & 0x8000:
+            state[key] = 0x80
+    if user32.GetKeyState(0x14) & 1:
+        state[0x14] = 1
+    buf = ctypes.create_unicode_buffer(8)
+    # flag 0x4: do not disturb the dead-key state of the real keyboard
+    n = user32.ToUnicodeEx(vk, scan, state, buf, 8, 0x4, user32.GetKeyboardLayout(0))
+    if n == 1 and buf.value >= " " and buf.value != "\x7f":
+        return buf.value
+    return ""
+
+
+def _cdp_key_params(down, info):
+    vk = GENERIC_VK.get(info.vkCode, info.vkCode)
+    mods = ((1 if user32.GetAsyncKeyState(0x12) & 0x8000 else 0)
+            | (2 if user32.GetAsyncKeyState(0x11) & 0x8000 else 0)
+            | (8 if user32.GetAsyncKeyState(0x10) & 0x8000 else 0))
+    altgr = bool(user32.GetAsyncKeyState(0xA5) & 0x8000) and mods & 2
+    text = _typed_text(info.vkCode, info.scanCode) if down else ""
+    if mods & 2 and not altgr:
+        text = ""                                  # Ctrl+letter is a shortcut, not typing
+    if 0x41 <= vk <= 0x5A:
+        code = "Key" + chr(vk)
+    elif 0x30 <= vk <= 0x39:
+        code = "Digit" + chr(vk)
+    elif 0x70 <= vk <= 0x87:
+        code = "F%d" % (vk - 0x6F)
+    else:
+        code = KEY_CODES.get(vk, "")
+    key = text or KEY_NAMES.get(vk) or (chr(vk).lower() if 0x30 <= vk <= 0x5A else "Unidentified")
+    if 0x70 <= vk <= 0x87:
+        key = "F%d" % (vk - 0x6F)
+    params = {"type": ("keyDown" if text else "rawKeyDown") if down else "keyUp",
+              "modifiers": mods, "key": key, "code": code,
+              "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+    if text:
+        params["text"] = params["unmodifiedText"] = text
+    if down and mods & 2 and not altgr and vk in CTRL_COMMANDS:
+        params["commands"] = [CTRL_COMMANDS[vk]]
+    return params
+
+
 def _wheel_setting(action):
     """Windows "lines / characters per wheel notch" setting (3 if unknown or "one page")."""
     value = wt.UINT(3)
@@ -645,7 +711,7 @@ class InputForwarder:
         self.hover = None        # window the pointer is currently over
         self.mask = 0            # forwarded buttons held right now
         self.last_click = (0, 0.0, 0, 0, 0)     # button, time, x, y, count
-        self.held = {}           # key held down -> (window it was sent to, kept from the desktop)
+        self.held = {}           # key held down -> (target hwnd, kept from the desktop, wallpaper window)
         self.thread = None
         self._mouse_cb = HookProc(self._mouse_proc)   # keep refs: no GC
         self._key_cb = HookProc(self._key_proc)
@@ -832,15 +898,18 @@ class InputForwarder:
         return user32.CallNextHookEx(None, code, wparam, lparam)  # everything else passes through
 
     @staticmethod
-    def _post_key(target, msg, info):
+    def _post_key(target, msg, info, win=None):
+        up = msg in (WM_KEYUP, WM_SYSKEYUP)
+        if win is not None and win.scroller:      # preferred: real key events via DevTools
+            win.scroller.key(_cdp_key_params(not up, info))
+            return
         vk = GENERIC_VK.get(info.vkCode, info.vkCode)
         extended = (info.flags & 0x01) and vk != 0x10     # arrows, Home, Delete, ...
         lp = 1 | (info.scanCode << 16) | (bool(extended) << 24)
         lp |= (info.flags & 0x20) << 24                   # Alt held (bit 29)
-        if msg in (WM_KEYUP, WM_SYSKEYUP):
+        if up:
             lp |= (1 << 30) | (1 << 31)
-        # Key messages only: the browser turns key-down into the typed character
-        # itself, so also sending WM_CHAR would type everything twice.
+        # Fallback (no DevTools): window messages only. WM_CHAR is not sent here.
         user32.PostMessageW(target, msg, vk, lp)
 
     def _forward_key(self, msg, info):
@@ -848,7 +917,7 @@ class InputForwarder:
         up = msg in (WM_KEYUP, WM_SYSKEYUP)
         held = self.held.pop(info.vkCode, None)
         if up and held:             # finish the press where it started, even if focus has moved
-            self._post_key(held[0], msg, info)
+            self._post_key(held[0], msg, info, held[2])
             return held[1]
         win = None
         if _typing_is_for_wallpaper():
@@ -858,14 +927,14 @@ class InputForwarder:
             win = self._window_at(cur.x, cur.y) or (wins[0] if wins else None)
         if not win:
             if held:                # still held after focus moved: release it in the page
-                self._post_key(held[0], WM_KEYUP, info)
+                self._post_key(held[0], WM_KEYUP, info, held[2])
             return False
         target = self._target(win)
-        self._post_key(target, msg, info)
+        self._post_key(target, msg, info, win)
         if up:
             return False
         swallow = _hold_back(info.vkCode)
-        self.held[info.vkCode] = (target, swallow)
+        self.held[info.vkCode] = (target, swallow, win)
         return swallow
 
     def _key_proc(self, code, wparam, lparam):

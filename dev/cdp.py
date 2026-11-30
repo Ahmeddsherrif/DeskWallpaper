@@ -139,6 +139,10 @@ class InputSender(threading.Thread):
         self.events.put(("wheel", {"type": "mouseWheel", "x": x, "y": y, "deltaX": dx,
                                    "deltaY": dy, "modifiers": modifiers}))
 
+    def key(self, params):
+        """params: an Input.dispatchKeyEvent payload (type, key, code, text, vk codes, modifiers)."""
+        self.events.put(("key", params))
+
     def reload(self):
         """Reload the page, skipping the browser cache."""
         self.events.put(("reload", {"ignoreCache": True}))
@@ -178,7 +182,9 @@ class InputSender(threading.Thread):
                 else:
                     held = nxt
                     break
-            self._deliver("Page.reload" if kind == "reload" else "Input.dispatchMouseEvent", params)
+            method = {"reload": "Page.reload", "key": "Input.dispatchKeyEvent"}.get(
+                kind, "Input.dispatchMouseEvent")
+            self._deliver(method, params)
         self._drop()
 
     def _deliver(self, method, params):

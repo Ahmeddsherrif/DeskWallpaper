@@ -13,7 +13,7 @@
   "screens": {
     "\\\\.\\DISPLAY1": {
       "enabled": true,
-      "sound": false,
+      "sound": true,
       "url": ""
     },
     "\\\\.\\DISPLAY2": {
@@ -35,8 +35,8 @@
     "forward_keyboard": true,
     "keep_awake": true,
     "never_pause": true,
-    "ignore_icons": true,
-    "follow_audio_device": true
+    "follow_audio_device": true,
+    "ignore_icons": true
   },
   "startup": {
     "auto_start": true,
@@ -46,7 +46,7 @@
   },
   "window": {
     "geometry": "860x680+520+108",
-    "last_screen": "\\\\.\\DISPLAY3",
+    "last_screen": "\\\\.\\DISPLAY1",
     "log_open": true,
     "log_keep_lines": 200
   },

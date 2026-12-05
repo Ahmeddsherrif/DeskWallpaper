@@ -46,7 +46,7 @@ SWITCH_ON = (46, 160, 67)        # green
 SWITCH_OFF_LINE = (110, 110, 110)
 # Main action button (Start / Apply / Done): dark neutral instead of the theme's blue
 BTN_NORMAL, BTN_HOVER, BTN_PRESSED, BTN_DISABLED = (32, 33, 36), (60, 64, 67), (0, 0, 0), (214, 214, 214)
-APPLY_KEYS = ("url", "api", "browser", "sound_enabled", "screens", "respect_taskbar", "hide_titlebar",
+APPLY_KEYS = ("url", "browser", "sound_enabled", "screens", "respect_taskbar", "hide_titlebar",
               "forward_mouse", "forward_keyboard", "keep_awake", "never_pause", "follow_audio",
               "ignore_icons")
 LNK_NAME = "Desk Wallpaper.lnk"
@@ -121,7 +121,6 @@ class App:
         self.cfg = C.load_config()
         if url_override:
             self.cfg["url"] = url_override
-            C.extract_credentials(self.cfg)
         self.engine = Engine()
         self.engine.start()
         self.running = False
@@ -181,7 +180,6 @@ class App:
     def _build_vars(self):
         cfg = self.cfg
         self.url_var = tk.StringVar(value=cfg["url"])
-        self.api_var = tk.StringVar(value=cfg["api"])
         self.browser_var = tk.StringVar(value=cfg["browser"])
         try:
             delay = int(cfg["startup_delay_seconds"])
@@ -208,7 +206,7 @@ class App:
             self.screen_vars[m.device] = {"show": tk.BooleanVar(value=s["show"]),
                                           "sound": tk.BooleanVar(value=s["sound"] and bool(cfg["sound_enabled"])),
                                           "url": tk.StringVar(value=s["url"])}
-        watched = [self.url_var, self.api_var, self.browser_var, self.delay_var, *self.opt_vars.values()]
+        watched = [self.url_var, self.browser_var, self.delay_var, *self.opt_vars.values()]
         for v in self.screen_vars.values():
             watched += list(v.values())
         for var in watched:
@@ -495,15 +493,6 @@ class App:
                    ).grid(row=0, column=2, padx=(8, 0))
         self.url_hint = ttk.Label(row, text="", foreground=STATE_FG["error"])   # only shown when there is a problem
         self.url_hint.grid(row=1, column=1, sticky="w", pady=(2, 0))
-        ttk.Label(row, text="API", font=(FONT, 10, "bold")).grid(row=2, column=0, padx=(0, 12), pady=(4, 0), sticky="w")
-        self.api_box = ttk.Entry(row, textvariable=self.api_var, show="•")
-        self.api_box.grid(row=2, column=1, sticky="ew", pady=(4, 0))
-        self.show_key = tk.BooleanVar(value=False)
-        ttk.Checkbutton(row, text="Show", variable=self.show_key,
-                        command=lambda: self.api_box.config(show="" if self.show_key.get() else "•")
-                        ).grid(row=2, column=2, padx=(8, 0), pady=(4, 0))
-        self.api_hint = ttk.Label(row, text="", foreground=STATE_FG["error"])
-        self.api_hint.grid(row=3, column=1, sticky="w", pady=(2, 0))
 
         # map + selected screen
         mid = ttk.Frame(t)
@@ -764,7 +753,6 @@ class App:
             self.url_hint.config(text="Paste a link (https://…) or choose an HTML file.")
         else:
             self.url_hint.config(text="")
-        self.api_hint.config(text=C.api_problem(self.api_var.get()))
         self.redraw_map()
         self._update_buttons()
         self._schedule_save()
@@ -877,8 +865,6 @@ class App:
         norm = (lambda t: t.strip()) if raw else normalize_url
         cfg = dict(self.cfg)
         cfg["url"] = norm(self.url_var.get())
-        cfg["api"] = self.api_var.get().strip()
-        C.extract_credentials(cfg)          # a pasted link that still carries ?key=... moves into the API field
         cfg["browser"] = self.browser_var.get().strip() or "auto"
         cfg["sound_enabled"] = True            # per-screen "Play sound" is the only sound control now
         try:
@@ -946,7 +932,6 @@ class App:
         self.url_box.config(values=cfg["recent_urls"])
         self.cfg = cfg
         self.applied = dict(cfg)
-        self.url_var.set(cfg["url"]); self.api_var.set(cfg["api"])
         try:
             C.save_config({**self._snapshot(), "url": cfg["url"], "recent_urls": cfg["recent_urls"],
                            "screens": cfg["screens"]})

@@ -14,7 +14,7 @@ import traceback
 
 import cdp
 import winapi as W
-from config import APP_DIR, emit, final_url, log, redact, screen_setting
+from config import APP_DIR, emit, log, screen_setting
 
 ICON_MARKER = os.path.join(APP_DIR, ".icons_hidden")   # exists while WE are hiding the desktop icons
 
@@ -295,7 +295,7 @@ class Engine(threading.Thread):
             s = screen_setting(cfg, m.device, m.primary)
             if not s["show"]:
                 continue
-            url = final_url(cfg, s["url"] or cfg["url"])
+            url = s["url"] or cfg["url"]
             muted = not (cfg["sound_enabled"] and s["sound"])
             rect = m.work if cfg["respect_taskbar"] else m.rect
             sig = (url, browser, muted, rect, cfg["hide_titlebar"], cfg["titlebar_height"],
@@ -386,7 +386,7 @@ class Engine(threading.Thread):
                      "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"]
         args += [a for a in cfg["extra_browser_args"] if a not in args]
 
-        emit("Debug", f"{m.name}: opening {redact(url)} ({width}x{height}, {'muted' if muted else 'sound on'}, "
+        emit("Debug", f"{m.name}: opening {url} ({width}x{height}, {'muted' if muted else 'sound on'}, "
                       f"{'private' if private else 'not private'})")
         before = W.chromium_windows()
         proc = subprocess.Popen(args, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,

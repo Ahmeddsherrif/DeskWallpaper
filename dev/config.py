@@ -3,12 +3,15 @@
 Internally the app uses a flat dict (DEFAULTS); on disk it is stored grouped into sections.
 Old flat config files are migrated automatically on first load.
 """
+import base64
 import json
 import os
 import queue
+import re
 import sys
 import time
 import traceback
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 
 CONFIG_NAME = "DeskWallpaper_Config.json"
 CONFIG_VERSION = 2
@@ -29,6 +32,9 @@ DEFAULTS = {
     # wallpaper
     "url": "https://example.com",
     "browser": "auto",                 # "auto" = Edge, else Chrome, or a full path
+    # API: ONE string, copied from Apps Script (run setup): <web app address>?key=<access key>.
+    # It is kept encrypted (Windows DPAPI) and is never written to a link, the recent list or the log.
+    "api": "",
     "recent_urls": [],
     # sound
     "sound_enabled": False,
@@ -108,10 +114,135 @@ def log(text):
         pass
 
 
+# ------------------------------------------------------------ secrets
+# The access key is encrypted with Windows DPAPI: only this Windows user can read it back, and a copied
+# config file (or a screenshot of it, or a git push) holds nothing usable. Off Windows it is only obscured.
+try:
+    import ctypes
+    from ctypes import wintypes
+
+    class _Blob(ctypes.Structure):
+        _fields_ = [("cbData", wintypes.DWORD), ("pbData", ctypes.POINTER(ctypes.c_char))]
+except Exception:                       # not Windows (development only)
+    ctypes = None
+
+_ENTROPY = b"DeskWallpaper.api-key.v1"
+
+
+def _dpapi(data, protect):
+    def blob(raw):
+        buf = ctypes.create_string_buffer(raw, len(raw))
+        return _Blob(len(raw), ctypes.cast(buf, ctypes.POINTER(ctypes.c_char))), buf
+    src, keep1 = blob(data)
+    ent, keep2 = blob(_ENTROPY)
+    out = _Blob()
+    fn = ctypes.windll.crypt32.CryptProtectData if protect else ctypes.windll.crypt32.CryptUnprotectData
+    args = (ctypes.byref(src), "DeskWallpaper", ctypes.byref(ent), None, None, 0, ctypes.byref(out)) if protect else \
+           (ctypes.byref(src), None, ctypes.byref(ent), None, None, 0, ctypes.byref(out))
+    if not fn(*args):
+        raise OSError("DPAPI failed")
+    try:
+        return ctypes.string_at(out.pbData, out.cbData)
+    finally:
+        ctypes.windll.kernel32.LocalFree(out.pbData)
+
+
+def protect_secret(text):
+    if not text:
+        return ""
+    raw = text.encode("utf-8")
+    try:
+        return "dpapi:" + base64.b64encode(_dpapi(raw, True)).decode("ascii")
+    except Exception:
+        return "plain:" + base64.b64encode(raw).decode("ascii")
+
+
+def unprotect_secret(stored):
+    try:
+        kind, _, body = str(stored or "").partition(":")
+        raw = base64.b64decode(body)
+        return (_dpapi(raw, False) if kind == "dpapi" else raw).decode("utf-8") if kind in ("dpapi", "plain") else ""
+    except Exception:
+        log("Could not read the saved API key (it was saved by another Windows user?). Paste it again.")
+        return ""
+
+
+def _query(url):
+    try:
+        return urlsplit(url)
+    except ValueError:
+        return None
+
+
+def strip_credentials(url):
+    """(url without key= / url= parameters, api string or ""): an old link ending in ?key=... can still be pasted."""
+    parts = _query(url) if isinstance(url, str) else None
+    if not parts or not parts.query:
+        return url, ""
+    pairs = parse_qsl(parts.query, keep_blank_values=True)
+    key = next((v for k, v in pairs if k == "key"), "")
+    api = next((v for k, v in pairs if k == "url"), "")
+    if not key and not api:
+        return url, ""
+    rest = urlencode([(k, v) for k, v in pairs if k not in ("key", "url")])
+    return urlunsplit(parts._replace(query=rest)), (f"{api}?key={key}" if api and key else "")
+
+
+def extract_credentials(cfg):
+    """Move credentials found in any saved link into the one API field, so no link carries a secret."""
+    def clean(u):
+        new, api = strip_credentials(u)
+        if api and not cfg.get("api"):
+            cfg["api"] = api
+        return new
+    cfg["url"] = clean(cfg.get("url", ""))
+    cfg["recent_urls"] = list(dict.fromkeys(clean(u) for u in cfg.get("recent_urls", []) if u))
+    for s in cfg.get("screens", {}).values():
+        s["url"] = clean(s.get("url", ""))
+    return cfg
+
+
+def api_problem(api):
+    """Why the API string cannot work, or "" when it looks right."""
+    api = (api or "").strip()
+    if not api:
+        return ""
+    p = _query(api)
+    if not p or p.scheme != "https" or p.netloc != "script.google.com" or not p.path.endswith("/exec"):
+        return "Paste the API line from Apps Script (https://script.google.com/.../exec?key=...)."
+    if len(dict(parse_qsl(p.query)).get("key", "")) < 16:
+        return "The API line has no key. Run setup again in Apps Script and copy the whole line."
+    return ""
+
+
+def _site(url):
+    p = _query(url)
+    if not p or p.scheme not in ("http", "https"):
+        return None
+    first = [x for x in p.path.split("/") if x][:1]      # github.io/<repo>: another repo is another site
+    return (p.scheme, p.netloc.lower(), tuple(first))
+
+
+def final_url(cfg, url):
+    """The address the browser opens: the page plus #api=<API string>. The fragment is never sent to any server, and
+    it is only added to the main wallpaper's own site, never to some other link a screen might use."""
+    api = (cfg.get("api") or "").strip()
+    if not url or not api or api_problem(api) or _site(url) is None or _site(url) != _site(cfg.get("url", "")):
+        return url
+    return urlunsplit(urlsplit(url)._replace(fragment="api=" + quote(api, safe="")))
+
+
+def redact(text):
+    """For logs: hide the API string wherever it appears."""
+    return re.sub(r"(api=|key=)[^&\s\"')]+", r"\1***", str(text))
+
+
 def to_nested(cfg):
     out = {"version": CONFIG_VERSION}
     for section, keys in SECTIONS.items():
         out[section] = {name: cfg.get(flat, DEFAULTS[flat]) for flat, name in keys.items()}
+        if section == "wallpaper":
+            out["api"] = {"connection": protect_secret(cfg.get("api", ""))}   # encrypted, right after the wallpaper link
         if section == "sound":      # per-screen settings sit right after the sound switch
             out["screens"] = {
                 dev: {"enabled": bool(s.get("show", True)), "sound": bool(s.get("sound", False)),
@@ -129,6 +260,9 @@ def from_nested(data):
                 for flat, name in keys.items():
                     if name in part:
                         cfg[flat] = part[name]
+        api = data.get("api")
+        if isinstance(api, dict):
+            cfg["api"] = unprotect_secret(api.get("connection", ""))
         screens = data.get("screens")
         if isinstance(screens, dict):
             cfg["screens"] = {
@@ -145,7 +279,7 @@ def from_nested(data):
         cfg["extra_browser_args"] = []
     if not isinstance(cfg["recent_urls"], list):
         cfg["recent_urls"] = []
-    return cfg
+    return extract_credentials(cfg)
 
 
 def load_config():

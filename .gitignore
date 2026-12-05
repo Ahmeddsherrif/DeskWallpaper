@@ -1,1 +1,3 @@
-app/*.exe
+app/*.exe# settings, logs and the built exe stay on your PC (the config holds your API address and encrypted key)
+app/DeskWallpaper_Config.json
+app/*.log

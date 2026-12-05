@@ -1,11 +1,14 @@
 {
   "version": 2,
   "wallpaper": {
-    "default_url": "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240",
+    "default_url": "https://ahmeddsherrif.github.io/clock/",
     "browser": "auto",
     "recent_urls": [
-      "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240"
+      "https://ahmeddsherrif.github.io/clock/"
     ]
+  },
+  "api": {
+    "connection": ""
   },
   "sound": {
     "enabled": true
@@ -36,7 +39,7 @@
     "keep_awake": true,
     "never_pause": true,
     "follow_audio_device": true,
-    "ignore_icons": true
+    "ignore_icons": false
   },
   "startup": {
     "auto_start": true,
@@ -45,7 +48,7 @@
     "delay_seconds": 3
   },
   "window": {
-    "geometry": "860x680+520+108",
+    "geometry": "860x680+468+268",
     "last_screen": "\\\\.\\DISPLAY1",
     "log_open": true,
     "log_keep_lines": 200

@@ -48,7 +48,7 @@ SWITCH_OFF_LINE = (110, 110, 110)
 BTN_NORMAL, BTN_HOVER, BTN_PRESSED, BTN_DISABLED = (32, 33, 36), (60, 64, 67), (0, 0, 0), (214, 214, 214)
 APPLY_KEYS = ("url", "browser", "sound_enabled", "screens", "respect_taskbar", "hide_titlebar",
               "forward_mouse", "forward_keyboard", "keep_awake", "never_pause", "follow_audio",
-              "ignore_icons")
+              "ignore_icons", "pause_when_covered")
 LNK_NAME = "Desk Wallpaper.lnk"
 
 
@@ -104,14 +104,10 @@ def set_startup(on):
                    stderr=subprocess.DEVNULL, timeout=20)
 
 
-def make_tray_image():
-    img = Image.new("RGBA", (64, 64), (0, 0, 0, 0))
-    d = ImageDraw.Draw(img)
-    d.rounded_rectangle((4, 8, 60, 46), 6, fill=(30, 30, 30, 255), outline=(255, 255, 255, 255), width=3)
-    d.rectangle((10, 14, 54, 40), fill=(0, 120, 215, 255))
-    d.rectangle((26, 46, 38, 54), fill=(255, 255, 255, 255))
-    d.rectangle((18, 54, 46, 58), fill=(255, 255, 255, 255))
-    return img
+try:
+    from appicon import make_tray_image   # same drawing as the exe icon
+except Exception:
+    make_tray_image = None
 
 
 # ------------------------------------------------------------------- app
@@ -189,7 +185,7 @@ class App:
         self.opt_vars = {k: tk.BooleanVar(value=bool(cfg[k])) for k in (
             "minimize_to_tray", "start_minimized", "auto_start", "respect_taskbar",
             "hide_titlebar", "forward_mouse", "forward_keyboard", "keep_awake", "never_pause",
-            "follow_audio", "ignore_icons")}
+            "follow_audio", "ignore_icons", "pause_when_covered")}
         self.login_var = tk.BooleanVar(value=startup_enabled())
         # the switch reads "Show desktop icons"; the saved setting is its opposite, "ignore_icons"
         self.icons_var = tk.BooleanVar(value=not self.opt_vars["ignore_icons"].get())
@@ -608,6 +604,9 @@ class App:
         a_right.grid(row=0, column=1, sticky="nw")
         option(a_left, "Disable browser throttling", "Keeps pages running at full speed when covered.",
                o["never_pause"])
+        option(a_left, "Pause screens covered by a full-screen app",
+               "Freezes that screen's page (saves CPU/GPU) and resumes when the app closes.",
+               o["pause_when_covered"])
         option(a_left, "Keep clear of the taskbar", "The page stops at the taskbar instead of going behind it.",
                o["respect_taskbar"])
         option(a_right, "Hide the browser title bar", "Moves the title bar out of view.", o["hide_titlebar"])
@@ -1115,5 +1114,11 @@ class App:
 
 def run_gui(url_override=None, minimized=False):
     root = tk.Tk()
+    try:                                   # window / taskbar icon = tray icon = exe icon
+        from PIL import ImageTk
+        root._icon = ImageTk.PhotoImage(make_tray_image())
+        root.iconphoto(True, root._icon)
+    except Exception:
+        pass
     App(root, url_override, minimized)
     root.mainloop()

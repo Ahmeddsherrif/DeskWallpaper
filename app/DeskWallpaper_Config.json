@@ -4,7 +4,9 @@
     "default_url": "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240",
     "browser": "auto",
     "recent_urls": [
-      "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240"
+      "https://ahmeddsherrif.github.io/clock/?key=72be5b91-fea6-49fd-b18d-29c796ea7240",
+      "https://ahmeddsherrif.github.io/clock",
+      "https://www.google.com"
     ]
   },
   "sound": {
@@ -13,7 +15,7 @@
   "screens": {
     "\\\\.\\DISPLAY1": {
       "enabled": true,
-      "sound": true,
+      "sound": false,
       "url": ""
     },
     "\\\\.\\DISPLAY2": {

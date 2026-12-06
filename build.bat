@@ -37,9 +37,17 @@ if errorlevel 1 (
 
 if not exist "app" mkdir "app"
 
+echo Creating icon (same as the tray icon)...
+%PY% "%~dp0dev\appicon.py" "%~dp0dev\DeskWallpaper.ico"
+if errorlevel 1 (
+    echo Icon creation failed.
+    pause
+    exit /b 1
+)
+
 echo Building exe...
-%PY% -m PyInstaller --noconfirm --clean --onefile --noconsole --name DeskWallpaper --hidden-import pystray._win32 --collect-data sv_ttk ^
-    --distpath "%~dp0app" --workpath "%~dp0dev\build" --specpath "%~dp0dev\build" ^
+%PY% -m PyInstaller --noconfirm --clean --onedir --contents-directory lib --noconsole --name DeskWallpaper --icon "%~dp0dev\DeskWallpaper.ico" --hidden-import pystray._win32 --collect-data sv_ttk ^
+    --distpath "%~dp0dev\dist" --workpath "%~dp0dev\build" --specpath "%~dp0dev\build" ^
     --paths "%~dp0dev" "%~dp0dev\main.py"
 if errorlevel 1 (
     echo Build failed.
@@ -47,8 +55,18 @@ if errorlevel 1 (
     exit /b 1
 )
 
+echo Moving the build into app...
+robocopy "%~dp0dev\dist\DeskWallpaper" "%~dp0app" /E /NFL /NDL /NJH /NJS /NP >nul
+if errorlevel 8 (
+    echo Copy failed.
+    pause
+    exit /b 1
+)
+if exist "dev\dist" rmdir /s /q "dev\dist"
+
 echo Cleaning up build files...
 if exist "dev\build" rmdir /s /q "dev\build"
+if exist "dev\DeskWallpaper.ico" del /q "dev\DeskWallpaper.ico"
 if exist "dev\__pycache__" rmdir /s /q "dev\__pycache__"
 
 echo.

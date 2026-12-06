@@ -29,7 +29,9 @@ class _WebSocket:
 
     def __init__(self, port, path):
         self.sock = socket.create_connection((HOST, port), TIMEOUT)
+        self.sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)   # no Nagle delay
         self.buf = b""
+        self.lock = threading.Lock()
         try:
             key = base64.b64encode(os.urandom(16)).decode()
             # No Origin header on purpose: Chromium rejects unknown origins.
@@ -41,6 +43,7 @@ class _WebSocket:
             head, self.buf = self.buf.split(b"\r\n\r\n", 1)
             if b" 101 " not in head.split(b"\r\n")[0]:
                 raise ConnectionError("DevTools refused the connection")
+            self.sock.settimeout(None)              # replies are read by a separate thread
         except BaseException:
             self.close()
             raise
@@ -65,8 +68,9 @@ class _WebSocket:
             head = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, n)
         else:
             head = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, n)
-        mask = os.urandom(4)
-        self.sock.sendall(head + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+        # An all-zero mask is valid and means the payload needs no per-byte XOR (local socket only).
+        with self.lock:
+            self.sock.sendall(head + b"\0\0\0\0" + payload)
 
     def send(self, text):
         self._send_frame(0x1, text.encode("utf-8"))
@@ -114,6 +118,7 @@ class InputSender(threading.Thread):
         self.events = queue.Queue()
         self.ws = None
         self.next_id = 0
+        self.watch = set()
         self._reported = False
         self.start()
 
@@ -142,6 +147,10 @@ class InputSender(threading.Thread):
     def key(self, params):
         """params: an Input.dispatchKeyEvent payload (type, key, code, text, vk codes, modifiers)."""
         self.events.put(("key", params))
+
+    def freeze(self, on):
+        """Freeze / resume the page (used while a full-screen app covers this screen)."""
+        self.events.put(("lifecycle", {"state": "frozen" if on else "active"}))
 
     def reload(self):
         """Reload the page, skipping the browser cache."""
@@ -182,22 +191,21 @@ class InputSender(threading.Thread):
                 else:
                     held = nxt
                     break
-            method = {"reload": "Page.reload", "key": "Input.dispatchKeyEvent"}.get(
+            method = {"reload": "Page.reload", "key": "Input.dispatchKeyEvent",
+                      "lifecycle": "Page.setWebLifecycleState"}.get(
                 kind, "Input.dispatchMouseEvent")
             self._deliver(method, params)
         self._drop()
 
     def _deliver(self, method, params):
+        """Fire and forget: events are written back to back without waiting for replies, so the
+        page receives them at the speed of the pointer instead of one round trip per event."""
         error = "unknown error"
         for attempt in (1, 2):                      # second try covers a connection that went stale
             try:
-                self._call(method, params)
+                self._send(method, params)
                 self._reported = False
                 return
-            except socket.timeout:                  # it may still arrive: do not send it twice
-                error = "the page did not answer in time"
-                self._drop()
-                break
             except Exception as e:
                 error = str(e)
                 self._drop()
@@ -210,19 +218,35 @@ class InputSender(threading.Thread):
 
     def _connect(self):
         if not self.ws:
-            self.ws = _WebSocket(self.port, self._page_path())
+            ws = _WebSocket(self.port, self._page_path())
+            self.ws = ws
+            threading.Thread(target=self._read_replies, args=(ws,), daemon=True,
+                             name="DeskWallpaperCDPReader").start()
         return self.ws
 
-    def _call(self, method, params):
+    def _send(self, method, params):
         ws = self._connect()
         self.next_id += 1
-        ws.send(json.dumps({"id": self.next_id, "method": method, "params": params}))
-        while True:
-            reply = json.loads(ws.recv())
-            if reply.get("id") == self.next_id:
-                if "error" in reply:
-                    raise RuntimeError(reply["error"].get("message", "DevTools error"))
-                return reply.get("result")
+        if method == "Page.reload":
+            self.watch.add(self.next_id)
+        ws.send(json.dumps({"id": self.next_id, "method": method, "params": params},
+                           separators=(",", ":")))
+
+    def _read_replies(self, ws):
+        """Throw away replies (and events) as they come, so the socket never fills up."""
+        try:
+            while True:
+                reply = json.loads(ws.recv())
+                rid = reply.get("id")
+                if rid in self.watch:
+                    self.watch.discard(rid)
+                    if "error" in reply and self.on_error:
+                        self.on_error("reload failed: " + reply["error"].get("message", "DevTools error"))
+        except Exception:
+            pass
+        if self.ws is ws:
+            self.ws = None
+        ws.close()
 
     def _page_path(self):
         conn = http.client.HTTPConnection(HOST, self.port, timeout=TIMEOUT)   # never uses a proxy

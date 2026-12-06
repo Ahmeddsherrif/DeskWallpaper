@@ -298,6 +298,20 @@ def parent_to_desktop(hwnd, layer, x, y, w, h):
     user32.SetWindowPos(hwnd, None, pt.x, pt.y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED)
 
 
+def covered_by_fullscreen(rect, own):
+    """True if the foreground window (not the desktop/taskbar, not ours) fills this monitor rect."""
+    fg = user32.GetForegroundWindow()
+    if not fg or fg in own or not user32.IsWindowVisible(fg) or user32.IsIconic(fg):
+        return False
+    if _class_of(fg) in DESKTOP_CLASSES or _class_of(fg) in ("Shell_TrayWnd", "Shell_SecondaryTrayWnd"):
+        return False
+    r = wt.RECT()
+    if not user32.GetWindowRect(fg, ctypes.byref(r)):
+        return False
+    l, t, rr, b = rect
+    return r.left <= l and r.top <= t and r.right >= rr and r.bottom >= b
+
+
 def raise_window(hwnd):
     user32.SetWindowPos(hwnd, None, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE)
 
@@ -444,8 +458,13 @@ class GUITHREADINFO(ctypes.Structure):
 user32.GetGUIThreadInfo.argtypes = [wt.DWORD, ctypes.POINTER(GUITHREADINFO)]
 
 
+_TLS = threading.local()
+
+
 def _class_of(hwnd):
-    buf = ctypes.create_unicode_buffer(128)
+    buf = getattr(_TLS, "buf", None)            # one buffer per thread: no allocation per call
+    if buf is None:
+        buf = _TLS.buf = ctypes.create_unicode_buffer(128)
     user32.GetClassNameW(hwnd, buf, 128)
     return buf.value
 
@@ -765,10 +784,19 @@ class InputForwarder:
             return w.target
         return w.hwnd
 
-    @staticmethod
-    def _over_desktop(pt):
+    _desk_cache = {}
+
+    @classmethod
+    def _over_desktop(cls, pt):
         hwnd = user32.WindowFromPoint(pt)
-        return bool(hwnd) and _class_of(hwnd) in DESKTOP_CLASSES
+        if not hwnd:
+            return False
+        hit = cls._desk_cache.get(hwnd)
+        if hit is None:                          # class of a window never changes: look it up once
+            if len(cls._desk_cache) > 256:
+                cls._desk_cache.clear()
+            hit = cls._desk_cache[hwnd] = _class_of(hwnd) in DESKTOP_CLASSES
+        return hit
 
     @staticmethod
     def _modifiers():
@@ -840,7 +868,7 @@ class InputForwarder:
             if win:
                 if win.scroller:
                     x, y = self._page_xy(win, pt)
-                    win.scroller.move(x, y, self.mask, self._modifiers())
+                    win.scroller.move(x, y, self.mask, self._modifiers() if self.mask else 0)
                 else:
                     self._post_mouse(win, msg, info)
             return False

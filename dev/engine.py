@@ -30,6 +30,7 @@ class Wallpaper:
         self.target = None
         self.scale = monitor.dpi / 96
         self.scroller = scroller          # sends mouse wheel turns to the page
+        self.frozen = False
         self.pids = {proc.pid, W.window_pid(hwnd)}
 
     def alive(self):
@@ -99,8 +100,8 @@ class Engine(threading.Thread):
     def _loop(self):
         while True:
             W.pump()
-            try:
-                cmd, arg = self.cmds.get_nowait()
+            try:                                  # wakes at once for a command, else every 20 ms
+                cmd, arg = self.cmds.get(timeout=0.02)
             except queue.Empty:
                 cmd, arg = None, None
             if cmd == "quit":
@@ -116,10 +117,9 @@ class Engine(threading.Thread):
                 self._guard(self._set_icons, arg)
             elif cmd == "apply":
                 self._guard(self._reconcile, arg)
-            elif self.windows and time.time() - self._last_watch > 2.0:
+            elif self.windows and time.time() - self._last_watch > 1.0:
                 self._last_watch = time.time()
                 self._guard(self._watch)
-            time.sleep(0.01)
 
     def _emit(self, text, running=None, to_log=True):
         self.status.put((text, bool(self.windows) if running is None else running))
@@ -245,10 +245,24 @@ class Engine(threading.Thread):
             emit("Info", "Screen layout changed, re-applying")
             self._reconcile(self.cfg)         # screen plugged / unplugged / moved
             return
+        self._update_covered()
         if self.cfg and self.cfg.get("ignore_icons"):
             W.hide_desktop_icons(True, ICON_MARKER)   # Explorer can bring the icons back
         if self._audio_changed():
             self._reconcile(self.cfg)         # only windows with sound get a new signature -> only they restart
+
+    def _update_covered(self):
+        """Freeze the page of every screen a full-screen app covers; thaw it when that ends."""
+        on = bool(self.cfg and self.cfg.get("pause_when_covered"))
+        own = {w.hwnd for w in self.windows}
+        for w in self.windows:
+            if not w.scroller:
+                continue
+            cover = on and W.covered_by_fullscreen(w.rect, own)
+            if cover != w.frozen:
+                w.frozen = cover
+                w.scroller.freeze(cover)
+                emit("Debug", f"{w.name}: " + ("paused (covered)" if cover else "resumed"))
 
     def _audio_changed(self):
         """True once the Windows default playback device has changed and stayed changed for two polls."""
@@ -384,6 +398,11 @@ class Engine(threading.Thread):
             args += ["--disable-background-timer-throttling", "--disable-renderer-backgrounding",
                      "--disable-backgrounding-occluded-windows", "--disable-ipc-flooding-protection",
                      "--disable-features=CalculateNativeWinOcclusion,IntensiveWakeUpThrottling"]
+        # Smooth drawing / high fps: GPU raster + zero-copy, no throttled input or frame pacing hacks.
+        args += ["--enable-gpu-rasterization", "--ignore-gpu-blocklist", "--enable-zero-copy",
+                 "--enable-features=PlatformHEVCDecoderSupport",
+                 "--disable-background-networking", "--disable-sync", "--disable-breakpad",
+                 "--disable-component-update", "--disable-hang-monitor"]
         args += [a for a in cfg["extra_browser_args"] if a not in args]
 
         emit("Debug", f"{m.name}: opening {url} ({width}x{height}, {'muted' if muted else 'sound on'}, "

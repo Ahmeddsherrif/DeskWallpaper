@@ -44,6 +44,7 @@ DEFAULTS = {
     "forward_keyboard": True,
     "keep_awake": True,                # stop Windows turning the screens off / sleeping
     "never_pause": True,               # stop the browser throttling or pausing the page
+    "pause_when_covered": False,       # freeze a screen's page while a full-screen app covers it
     "ignore_icons": True,              # hide the desktop icons while running: the wallpaper owns the pointer
     "follow_audio": True,              # sound follows the Windows default playback device
     # startup
@@ -72,7 +73,8 @@ SECTIONS = {
                  "titlebar_height": "titlebar_height", "forward_mouse": "forward_mouse",
                  "forward_keyboard": "forward_keyboard", "keep_awake": "keep_awake",
                  "never_pause": "never_pause", "follow_audio": "follow_audio_device",
-                 "ignore_icons": "ignore_icons"},
+                 "ignore_icons": "ignore_icons",
+                 "pause_when_covered": "pause_when_covered"},
     "startup": {"auto_start": "auto_start", "start_minimized": "start_minimized",
                 "minimize_to_tray": "minimize_to_tray", "startup_delay_seconds": "delay_seconds"},
     "window": {"window_geometry": "geometry", "last_screen": "last_screen",

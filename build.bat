@@ -4,20 +4,100 @@ cd /d "%~dp0"
 
 echo === DeskWallpaper build (no admin required) ===
 
-where python >nul 2>nul
-if errorlevel 1 (
-    where py >nul 2>nul
-    if errorlevel 1 (
-        echo Python was not found on PATH. Install Python for your user account first.
-        pause
-        exit /b 1
+REM ============================================================
+REM Python Configuration
+REM ============================================================
+
+REM Preferred Python version.
+REM Example: 312, 311, 310
+REM Leave empty for automatic detection.
+set "PYTHON_VERSION="
+
+REM ============================================================
+REM Locate Python
+REM ============================================================
+
+set "PY="
+
+REM 1. Try configured Python version first
+if defined PYTHON_VERSION (
+
+    if exist "%LocalAppData%\Programs\Python\Python%PYTHON_VERSION%\python.exe" (
+        set "PY=%LocalAppData%\Programs\Python\Python%PYTHON_VERSION%\python.exe"
+        goto :python_found
     )
-    set "PY=py"
-) else (
-    set "PY=python"
+
+    if exist "%ProgramFiles%\Python%PYTHON_VERSION%\python.exe" (
+        set "PY=%ProgramFiles%\Python%PYTHON_VERSION%\python.exe"
+        goto :python_found
+    )
+
+    if exist "%ProgramFiles(x86)%\Python%PYTHON_VERSION%\python.exe" (
+        set "PY=%ProgramFiles(x86)%\Python%PYTHON_VERSION%\python.exe"
+        goto :python_found
+    )
 )
 
-%PY% -c "import tkinter" >nul 2>nul
+REM 2. Try Python from PATH
+for /f "delims=" %%P in ('where python 2^>nul') do (
+    set "PY=%%P"
+    goto :python_found
+)
+
+REM 3. Try Windows Python Launcher
+where py >nul 2>&1
+if not errorlevel 1 (
+    set "PY=py"
+    goto :python_found
+)
+
+REM 4. Search common installations
+for %%V in (314 313 312 311 310 39) do (
+
+    if exist "%LocalAppData%\Programs\Python\Python%%V\python.exe" (
+        set "PY=%LocalAppData%\Programs\Python\Python%%V\python.exe"
+        goto :python_found
+    )
+
+    if exist "%ProgramFiles%\Python%%V\python.exe" (
+        set "PY=%ProgramFiles%\Python%%V\python.exe"
+        goto :python_found
+    )
+
+    if exist "%ProgramFiles(x86)%\Python%%V\python.exe" (
+        set "PY=%ProgramFiles(x86)%\Python%%V\python.exe"
+        goto :python_found
+    )
+)
+
+echo.
+echo ========================================
+echo ERROR: Python could not be found.
+echo ========================================
+echo.
+echo Checked:
+echo - Configured version: Python%PYTHON_VERSION%
+echo - PATH
+echo - Python Launcher (py)
+echo - Standard Python installation folders
+echo.
+echo Install Python for your user account first.
+pause
+exit /b 1
+
+:python_found
+
+echo.
+echo ========================================
+echo Python Found
+echo ========================================
+echo Path:
+echo %PY%
+for /f "delims=" %%V in ('"%PY%" --version 2^>nul') do echo Version: %%V
+echo ========================================
+echo.
+
+"%PY%" -c "import tkinter" >nul 2>nul
 if errorlevel 1 (
     echo Python's tkinter is missing. Re-run the Python installer and tick "tcl/tk and IDLE".
     pause
@@ -28,7 +108,7 @@ echo Closing a running DeskWallpaper so the exe can be replaced...
 taskkill /IM DeskWallpaper.exe /F >nul 2>nul
 
 echo Installing PyInstaller + tray + theme support for the current user...
-%PY% -m pip install --user --upgrade pyinstaller pystray pillow sv-ttk
+"%PY%" -m pip install --user --upgrade pyinstaller pystray pillow sv-ttk
 if errorlevel 1 (
     echo pip install failed. Check your network / proxy settings.
     pause
@@ -38,7 +118,7 @@ if errorlevel 1 (
 if not exist "app" mkdir "app"
 
 echo Creating icon (same as the tray icon)...
-%PY% "%~dp0dev\appicon.py" "%~dp0dev\DeskWallpaper.ico"
+"%PY%" "%~dp0dev\appicon.py" "%~dp0dev\DeskWallpaper.ico"
 if errorlevel 1 (
     echo Icon creation failed.
     pause
@@ -46,7 +126,7 @@ if errorlevel 1 (
 )
 
 echo Building exe...
-%PY% -m PyInstaller --noconfirm --clean --onedir --contents-directory lib --noconsole --name DeskWallpaper --icon "%~dp0dev\DeskWallpaper.ico" --hidden-import pystray._win32 --collect-data sv_ttk ^
+"%PY%" -m PyInstaller --noconfirm --clean --onedir --contents-directory lib --noconsole --name DeskWallpaper --icon "%~dp0dev\DeskWallpaper.ico" --hidden-import pystray._win32 --collect-data sv_ttk ^
     --distpath "%~dp0dev\dist" --workpath "%~dp0dev\build" --specpath "%~dp0dev\build" ^
     --paths "%~dp0dev" "%~dp0dev\main.py"
 if errorlevel 1 (

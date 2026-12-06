@@ -38,7 +38,8 @@
     "keep_awake": true,
     "never_pause": true,
     "follow_audio_device": true,
-    "ignore_icons": true
+    "ignore_icons": false,
+    "pause_when_covered": false
   },
   "startup": {
     "auto_start": true,

@@ -1,0 +1,4 @@
+pyinstaller
+pystray
+pillow
+sv-ttk

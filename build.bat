@@ -8,85 +8,66 @@ REM ============================================================
 REM Python Configuration
 REM ============================================================
 
-REM Preferred Python version.
-REM Example: 312, 311, 310
-REM Leave empty for automatic detection.
+REM Preferred Python version (e.g. 312, 311, 310). Leave empty for automatic detection.
 set "PYTHON_VERSION="
 
 REM ============================================================
-REM Locate Python
+REM Locate Python (a Python WITHOUT tkinter is skipped, not used)
+REM Search order:
+REM   1. %LocalAppData%\Programs\Python\PythonXYZ  (per-user install, preferred)
+REM   2. Program Files / Program Files (x86)
+REM   3. python on PATH (Microsoft Store stubs ignored)
+REM   4. py launcher
 REM ============================================================
 
 set "PY="
+set "NOTK="
+set "PYBASES="%LocalAppData%\Programs\Python" "%ProgramFiles%" "%ProgramFiles(x86)%""
 
-REM 1. Try configured Python version first
-if defined PYTHON_VERSION (
+REM Configured version first
+if defined PYTHON_VERSION for %%B in (%PYBASES%) do if exist "%%~B\Python%PYTHON_VERSION%\python.exe" call :try_python "%%~B\Python%PYTHON_VERSION%\python.exe"
+if defined PY goto :python_found
 
-    if exist "%LocalAppData%\Programs\Python\Python%PYTHON_VERSION%\python.exe" (
-        set "PY=%LocalAppData%\Programs\Python\Python%PYTHON_VERSION%\python.exe"
-        goto :python_found
-    )
+REM Any installed version, per-user location first
+for %%B in (%PYBASES%) do for %%V in (314 313 312 311 310 39) do if exist "%%~B\Python%%V\python.exe" call :try_python "%%~B\Python%%V\python.exe"
+if defined PY goto :python_found
 
-    if exist "%ProgramFiles%\Python%PYTHON_VERSION%\python.exe" (
-        set "PY=%ProgramFiles%\Python%PYTHON_VERSION%\python.exe"
-        goto :python_found
-    )
+REM PATH
+for /f "delims=" %%P in ('where python 2^>nul') do call :try_path "%%P"
+if defined PY goto :python_found
 
-    if exist "%ProgramFiles(x86)%\Python%PYTHON_VERSION%\python.exe" (
-        set "PY=%ProgramFiles(x86)%\Python%PYTHON_VERSION%\python.exe"
-        goto :python_found
-    )
-)
-
-REM 2. Try Python from PATH
-for /f "delims=" %%P in ('where python 2^>nul') do (
-    set "PY=%%P"
-    goto :python_found
-)
-
-REM 3. Try Windows Python Launcher
+REM Launcher
 where py >nul 2>&1
-if not errorlevel 1 (
-    set "PY=py"
-    goto :python_found
-)
+if not errorlevel 1 call :try_python "py"
+if defined PY goto :python_found
 
-REM 4. Search common installations
-for %%V in (314 313 312 311 310 39) do (
-
-    if exist "%LocalAppData%\Programs\Python\Python%%V\python.exe" (
-        set "PY=%LocalAppData%\Programs\Python\Python%%V\python.exe"
-        goto :python_found
-    )
-
-    if exist "%ProgramFiles%\Python%%V\python.exe" (
-        set "PY=%ProgramFiles%\Python%%V\python.exe"
-        goto :python_found
-    )
-
-    if exist "%ProgramFiles(x86)%\Python%%V\python.exe" (
-        set "PY=%ProgramFiles(x86)%\Python%%V\python.exe"
-        goto :python_found
-    )
-)
+if defined NOTK goto :no_tkinter
 
 echo.
 echo ========================================
 echo ERROR: Python could not be found.
 echo ========================================
 echo.
-echo Checked:
-echo - Configured version: Python%PYTHON_VERSION%
-echo - PATH
-echo - Python Launcher (py)
-echo - Standard Python installation folders
+echo Install Python 3.9 or newer for your user account from python.org.
+echo Expected e.g. %%LocalAppData%%\Programs\Python\Python312\python.exe
 echo.
-echo Install Python for your user account first.
+pause
+exit /b 1
+
+:no_tkinter
+echo.
+echo ========================================
+echo ERROR: Python was found but has no tkinter.
+echo ========================================
+echo.
+echo Found: %NOTK%
+echo.
+echo Re-run the Python installer, choose Modify, and tick "tcl/tk and IDLE".
+echo.
 pause
 exit /b 1
 
 :python_found
-
 echo.
 echo ========================================
 echo Python Found
@@ -97,23 +78,40 @@ for /f "delims=" %%V in ('"%PY%" --version 2^>nul') do echo Version: %%V
 echo ========================================
 echo.
 
-"%PY%" -c "import tkinter" >nul 2>nul
-if errorlevel 1 (
-    echo Python's tkinter is missing. Re-run the Python installer and tick "tcl/tk and IDLE".
+if not exist "%~dp0requirements.txt" (
+    echo ERROR: requirements.txt not found next to build.bat
     pause
     exit /b 1
 )
 
-echo Closing a running DeskWallpaper so the exe can be replaced...
-taskkill /IM DeskWallpaper.exe /F >nul 2>nul
-
-echo Installing PyInstaller + tray + theme support for the current user...
-"%PY%" -m pip install --user --upgrade pyinstaller pystray pillow sv-ttk
+echo Installing requirements for the current user...
+"%PY%" -m pip install --user --upgrade -r "%~dp0requirements.txt"
 if errorlevel 1 (
     echo pip install failed. Check your network / proxy settings.
     pause
     exit /b 1
 )
+goto :after_python
+
+REM ---------- subroutines ----------
+:try_path
+echo "%~1" | find /i "\WindowsApps\" >nul
+if not errorlevel 1 exit /b 1
+call :try_python "%~1"
+exit /b
+
+:try_python
+if defined PY exit /b 0
+"%~1" -c "import sys, tkinter; sys.exit(0 if sys.version_info >= (3,9) else 1)" >nul 2>nul
+if errorlevel 1 set "NOTK=%~1"
+if errorlevel 1 exit /b 1
+set "PY=%~1"
+exit /b 0
+
+:after_python
+
+echo Closing a running DeskWallpaper so the exe can be replaced...
+taskkill /IM DeskWallpaper.exe /F >nul 2>nul
 
 if not exist "app" mkdir "app"
 

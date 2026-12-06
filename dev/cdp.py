@@ -268,4 +268,39 @@ class InputSender(threading.Thread):
             self.ws = None
 
 
+def page_metrics(port):
+    """(innerWidth, innerHeight, devicePixelRatio) of the page as the browser itself sees it, or None."""
+    try:
+        conn = http.client.HTTPConnection(HOST, port, timeout=TIMEOUT)
+        try:
+            conn.request("GET", "/json/list")
+            targets = json.loads(conn.getresponse().read())
+        finally:
+            conn.close()
+        path = None
+        for t in targets:
+            url = t.get("url", "")
+            if (t.get("type") == "page" and t.get("webSocketDebuggerUrl")
+                    and not url.startswith(("devtools:", "chrome-extension:", "extension:"))):
+                path = "/" + t["webSocketDebuggerUrl"].split("/", 3)[3]
+                break
+        if not path:
+            return None
+        ws = _WebSocket(port, path)
+        try:
+            ws.sock.settimeout(TIMEOUT)
+            ws.send(json.dumps({"id": 1, "method": "Runtime.evaluate", "params": {
+                "expression": "[window.innerWidth, window.innerHeight, window.devicePixelRatio]",
+                "returnByValue": True}}))
+            while True:
+                reply = json.loads(ws.recv())
+                if reply.get("id") == 1:
+                    value = reply["result"]["result"]["value"]
+                    return float(value[0]), float(value[1]), float(value[2])
+        finally:
+            ws.close()
+    except Exception:
+        return None
+
+
 WheelSender = InputSender                           # old name

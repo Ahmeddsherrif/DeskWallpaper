@@ -349,6 +349,17 @@ def fit_content(hwnd, layer, rect, fix_top, sleep, tries=8):
     return False
 
 
+def grow_window(hwnd, layer, dw, dh):
+    """Make the window dw / dh pixels wider / taller, keeping its top-left corner where it is."""
+    win = wt.RECT()
+    if not user32.GetWindowRect(hwnd, ctypes.byref(win)):
+        return
+    pt = wt.POINT(win.left, win.top)
+    user32.ScreenToClient(layer, ctypes.byref(pt))
+    user32.SetWindowPos(hwnd, None, pt.x, pt.y, win.right - win.left + dw,
+                        win.bottom - win.top + dh, SWP_NOACTIVATE)
+
+
 def covered_by_fullscreen(rect, own):
     """True if the foreground window (not the desktop/taskbar, not ours) fills this monitor rect."""
     fg = user32.GetForegroundWindow()

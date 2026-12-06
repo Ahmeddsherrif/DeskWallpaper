@@ -374,6 +374,21 @@ class Engine(threading.Thread):
             text += " · " + "; ".join(errors)
         self._emit(text, True)
 
+    def _fit_viewport(self, m, hwnd, layer, width, height, port):
+        for _ in range(4):
+            got = cdp.page_metrics(port)
+            if not got:
+                emit("Debug", f"{m.name}: could not read the page size")
+                return
+            iw, ih, dpr = got
+            dw, dh = width - round(iw * dpr), height - round(ih * dpr)
+            emit("Debug", f"{m.name}: page is {round(iw * dpr)}x{round(ih * dpr)} px, "
+                          f"wanted {width}x{height} (missing {dw}, {dh})")
+            if dw < 2 and dh < 2:
+                return
+            W.grow_window(hwnd, layer, max(dw, 0), max(dh, 0))
+            self._sleep(0.4)
+
     def _launch(self, m, muted, rect, sig, url, cfg, browser, private=True):
         l, t, r, b = rect
         width, height = r - l, b - t
@@ -443,6 +458,10 @@ class Engine(threading.Thread):
             emit("Debug", f"{m.name}: page fills {width}x{height}")
         else:
             emit("Warning", f"{m.name}: could not make the page fill the screen exactly")
+        # Second check, from inside the page: what the browser itself lays out. Any pixels still
+        # missing on the right / bottom are added to the window (it stays anchored top-left).
+        if port:
+            self._fit_viewport(m, hwnd, layer, width, height, port)
         emit("Info", f"{m.name}: wallpaper is live")
         scroller = None
         if port:

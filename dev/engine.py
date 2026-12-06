@@ -434,7 +434,15 @@ class Engine(threading.Thread):
         tb = 0
         if cfg["hide_titlebar"]:
             tb = int(cfg["titlebar_height"]) or round(34 * m.dpi / 96)
-        W.parent_to_desktop(hwnd, W.get_desktop_layer(), l, t - tb, width, height + tb)
+        layer = W.get_desktop_layer()
+        W.parent_to_desktop(hwnd, layer, l, t - tb, width, height + tb)
+        self._sleep(0.3)
+        # Make the PAGE fill the screen edge to edge (removes the gap left by the window's
+        # invisible borders) - measured, so it works at any DPI scale and with any browser.
+        if W.fit_content(hwnd, layer, rect, bool(cfg["hide_titlebar"]), self._sleep):
+            emit("Debug", f"{m.name}: page fills {width}x{height}")
+        else:
+            emit("Warning", f"{m.name}: could not make the page fill the screen exactly")
         emit("Info", f"{m.name}: wallpaper is live")
         scroller = None
         if port:

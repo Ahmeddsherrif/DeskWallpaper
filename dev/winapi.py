@@ -40,6 +40,7 @@ user32.FindWindowExW.argtypes = [HWND, HWND, wt.LPCWSTR, wt.LPCWSTR]
 user32.SetParent.restype = HWND
 user32.SetParent.argtypes = [HWND, HWND]
 user32.IsWindow.argtypes = [HWND]
+user32.GetWindowRect.argtypes = [HWND, ctypes.POINTER(wt.RECT)]
 user32.IsWindowVisible.argtypes = [HWND]
 user32.GetClassNameW.argtypes = [HWND, wt.LPWSTR, ctypes.c_int]
 user32.SetWindowPos.argtypes = [HWND, HWND, ctypes.c_int, ctypes.c_int,
@@ -296,6 +297,56 @@ def parent_to_desktop(hwnd, layer, x, y, w, h):
     user32.SetParent(hwnd, layer)
     user32.SetWindowLongPtrW(hwnd, GWL_STYLE, WS_CHILD | WS_VISIBLE)
     user32.SetWindowPos(hwnd, None, pt.x, pt.y, w, h, SWP_NOACTIVATE | SWP_FRAMECHANGED)
+
+
+def _render_rect(hwnd):
+    """Screen rect of the browser's page area (the child window that really shows the page)."""
+    found = []
+
+    def cb(child, _):
+        if _class_of(child) == "Chrome_RenderWidgetHostHWND":
+            found.append(child)
+            return False
+        return True
+
+    user32.EnumChildWindows(hwnd, EnumProc(cb), 0)
+    if not found:
+        return None
+    r = wt.RECT()
+    if not user32.GetWindowRect(found[0], ctypes.byref(r)):
+        return None
+    return r
+
+
+def fit_content(hwnd, layer, rect, fix_top, sleep, tries=8):
+    """Grow / shift the browser window until its PAGE exactly fills `rect` (screen pixels).
+
+    A Chromium window keeps invisible borders (about 8 px left, right and bottom) that stay
+    after it is turned into a child of the desktop, which left a gap round the wallpaper.
+    The page's own child window tells us where the page really is, so we measure the
+    difference on each side and enlarge the window by exactly that. fix_top=False leaves the
+    top alone (title bar kept visible). Returns True once all four sides are within 1 px.
+    """
+    l, t, r, b = rect
+    for _ in range(tries):
+        page = _render_rect(hwnd)
+        win = wt.RECT()
+        if page is None or not user32.GetWindowRect(hwnd, ctypes.byref(win)):
+            sleep(0.3)                         # the page window is made a moment after the frame
+            continue
+        dl = page.left - l
+        dt = (page.top - t) if fix_top else 0
+        dr = r - page.right
+        db = b - page.bottom
+        if max(abs(dl), abs(dt), abs(dr), abs(db)) <= 1:
+            return True
+        nl, nt = win.left - dl, win.top - dt
+        nr, nb = win.right + dr, win.bottom + db
+        pt = wt.POINT(nl, nt)
+        user32.ScreenToClient(layer, ctypes.byref(pt))
+        user32.SetWindowPos(hwnd, None, pt.x, pt.y, nr - nl, nb - nt, SWP_NOACTIVATE)
+        sleep(0.3)                             # let Chromium lay the page out again, then re-measure
+    return False
 
 
 def covered_by_fullscreen(rect, own):

@@ -13,6 +13,7 @@ import subprocess
 import sys
 import tkinter as tk
 from pathlib import Path
+from urllib.parse import parse_qsl, quote, urlencode, urlsplit, urlunsplit
 from tkinter import filedialog, messagebox, ttk
 
 import config as C
@@ -111,6 +112,101 @@ except Exception:
 
 
 # ------------------------------------------------------------------- app
+class LinkFields(ttk.Frame):
+    """One field for each part of a sync link (page, Firebase database, key) plus a Copy full link button.
+
+    It edits a full-link StringVar in both directions: typing in a field rebuilds  page?db=...&key=...,
+    and a link pasted into the full-link box is split back into the fields. Other query parts are kept.
+    """
+    def __init__(self, parent, fallback=None, browse=None):
+        super().__init__(parent)
+        self.var, self._trace, self._guard, self._extra = None, None, False, []
+        self._fallback = fallback or (lambda: "")
+        self.page_v, self.db_v, self.key_v = tk.StringVar(), tk.StringVar(), tk.StringVar()
+        self.columnconfigure(1, weight=1)
+        ttk.Label(self, text="URL").grid(row=0, column=0, sticky="w", padx=(0, 10))
+        ttk.Entry(self, textvariable=self.page_v).grid(row=0, column=1, columnspan=2 if browse else 3, sticky="ew")
+        if browse:
+            ttk.Button(self, text="Browse…", command=browse).grid(row=0, column=3, padx=(8, 0), sticky="ew")
+        ttk.Label(self, text="Database").grid(row=1, column=0, sticky="w", padx=(0, 10), pady=(6, 0))
+        ttk.Entry(self, textvariable=self.db_v).grid(row=1, column=1, columnspan=3, sticky="ew", pady=(6, 0))
+        ttk.Label(self, text="Key").grid(row=2, column=0, sticky="w", padx=(0, 10), pady=(6, 0))
+        self.key_entry = ttk.Entry(self, textvariable=self.key_v, show="•")
+        self.key_entry.grid(row=2, column=1, sticky="ew", pady=(6, 0))
+        self.show_v = tk.BooleanVar(value=False)
+        ttk.Checkbutton(self, text="Show", variable=self.show_v,
+                        command=lambda: self.key_entry.config(show="" if self.show_v.get() else "•")
+                        ).grid(row=2, column=2, padx=(8, 0), pady=(6, 0))
+        self.copy_btn = ttk.Button(self, text="Copy full link", command=self.copy)
+        self.copy_btn.grid(row=2, column=3, padx=(8, 0), pady=(6, 0))
+        for v in (self.page_v, self.db_v, self.key_v):
+            v.trace_add("write", lambda *a: self._compose())
+
+    def set_var(self, var):
+        """Point the fields at another full-link variable (a screen was selected)."""
+        if self.var is not None and self._trace:
+            try:
+                self.var.trace_remove("write", self._trace)
+            except Exception:
+                pass
+        self.var = var
+        self._trace = var.trace_add("write", lambda *a: self._parse()) if var is not None else None
+        self._parse()
+
+    def _parse(self):
+        text = (self.var.get() if self.var is not None else "").strip()
+        page, db, key, extra = text, "", "", []
+        try:
+            u = urlsplit(text)
+            if u.scheme in ("http", "https") and u.netloc:
+                pairs = parse_qsl(u.query, keep_blank_values=True)
+                db = next((v for k, v in pairs if k in ("db", "rt")), "")
+                key = next((v for k, v in pairs if k == "key"), "")
+                extra = [(k, v) for k, v in pairs if k not in ("db", "rt", "key")]
+                page = urlunsplit((u.scheme, u.netloc, u.path, "", u.fragment))
+        except ValueError:
+            pass
+        self._guard = True
+        try:
+            self._extra = extra
+            for var, val in ((self.page_v, page), (self.db_v, db), (self.key_v, key)):
+                if var.get() != val:
+                    var.set(val)
+        finally:
+            self._guard = False
+
+    def _compose(self):
+        if self._guard or self.var is None:
+            return
+        page, db, key = self.page_v.get().strip(), self.db_v.get().strip(), self.key_v.get().strip()
+        if not page:
+            return
+        if "://" not in page and not os.path.exists(page):
+            page = "https://" + page
+        params = list(self._extra) + [(k, v) for k, v in (("db", db), ("key", key)) if v]
+        try:
+            u = urlsplit(page)
+            link = urlunsplit((u.scheme, u.netloc, u.path, urlencode(params, safe=":/", quote_via=quote), u.fragment))
+        except ValueError:
+            return
+        if link != self.var.get():
+            self._guard = True      # the change came from here: no need to split it again
+            try:
+                self.var.set(link)
+            finally:
+                self._guard = False
+
+    def copy(self):
+        link = normalize_url(self.var.get() if self.var is not None else "") or normalize_url(self._fallback())
+        if not link:
+            return
+        self.clipboard_clear()
+        self.clipboard_append(link)
+        self.update()
+        self.copy_btn.config(text="Copied ✓")
+        self.after(1600, lambda: self.copy_btn.config(text="Copy full link"))
+
+
 class App:
     def __init__(self, root, url_override=None, minimized=False):
         self.root = root
@@ -150,6 +246,7 @@ class App:
         self._select(last if last in self.screen_vars else next(
             (m.device for m in self.monitors if m.primary),
             self.monitors[0].device if self.monitors else None))
+        self._fit_window(grow=True)
         root.protocol("WM_DELETE_WINDOW", self._on_close)
         root.bind("<Unmap>", self._on_unmap)
         root.bind("<Control-Return>", lambda e: self.apply())
@@ -201,7 +298,7 @@ class App:
             # configs saved with the old master "Sound" switch off keep every screen muted
             self.screen_vars[m.device] = {"show": tk.BooleanVar(value=s["show"]),
                                           "sound": tk.BooleanVar(value=s["sound"] and bool(cfg["sound_enabled"])),
-                                          "url": tk.StringVar(value=s["url"])}
+                                          "url": tk.StringVar(value="")}
         watched = [self.url_var, self.browser_var, self.delay_var, *self.opt_vars.values()]
         for v in self.screen_vars.values():
             watched += list(v.values())
@@ -228,8 +325,6 @@ class App:
         m.add_command(label="Hide wallpaper on all screens", command=lambda: self._set_all("show", False))
         m.add_command(label="Sound on all screens", command=lambda: self._set_all("sound", True))
         m.add_command(label="Sound on no screens", command=lambda: self._set_all("sound", False))
-        m.add_command(label="Use the main wallpaper on all screens", command=lambda: self._set_all("url", ""))
-        m.add_command(label="Copy this screen's link to all screens", command=self._copy_url_all)
         bar.add_cascade(label="Screens", menu=m)
 
         m = tk.Menu(bar, tearoff=0)
@@ -350,7 +445,9 @@ class App:
         head = ttk.Frame(main)
         head.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         head.columnconfigure(1, weight=1)
-        ttk.Label(head, text="Desk Wallpaper", font=(FONT, 16, "bold")).grid(row=0, column=0, sticky="w")
+        self.head = head
+        self.title_lbl = ttk.Label(head, text="Desk Wallpaper", font=(FONT, 16, "bold"))
+        self.title_lbl.grid(row=0, column=0, sticky="w")
 
         pill = ttk.Frame(head)
         pill.grid(row=0, column=1, sticky="e", padx=14)
@@ -358,11 +455,13 @@ class App:
         self.status_lbl = ttk.Label(pill, textvariable=self.status_var, wraplength=330, justify="left",
                                     foreground=STATE_FG["stopped"])
         self.status_lbl.pack(side="left")
+        head.bind("<Configure>", lambda e: self._wrap_status())
 
         # One primary action at a time: Start -> Apply changes (when edited) -> Stop.
         # A separate Stop button only appears next to "Apply changes".
         btns = ttk.Frame(head)
         btns.grid(row=0, column=2, sticky="e")
+        self.btns = btns
         self.stop_btn = ttk.Button(btns, text="Stop", command=self.stop)
         self.main_btn = ttk.Button(btns, text="Start", style=self.primary, command=self.apply)
         self.main_btn.pack(side="left")
@@ -395,7 +494,7 @@ class App:
         body.columnconfigure(0, weight=1)
         body.rowconfigure(0, weight=1)
         self.log_body = body
-        t = tk.Text(body, height=7, wrap="word", font=LOG_FONT, bg="#ffffff", fg=self.fg,
+        t = tk.Text(body, height=4, wrap="word", font=LOG_FONT, bg="#ffffff", fg=self.fg,
                     relief="flat", borderwidth=0, padx=6, pady=4, state="disabled",
                     highlightthickness=1, highlightbackground=LOG_BORDER, highlightcolor=LOG_BORDER)
         sb = ttk.Scrollbar(body, orient="vertical", command=t.yview)
@@ -418,12 +517,27 @@ class App:
             self.log_body.grid_remove()
             self.log_btn.config(text="▶ Log")
             self.main.rowconfigure(2, weight=0)
-        minh = 620 if self.log_open else 480
-        self.root.minsize(780, minh)
+        self._fit_window(grow)
+
+    def _wrap_status(self):
+        """The status text wraps to whatever room the title and buttons leave."""
+        room = self.head.winfo_width() - self.title_lbl.winfo_reqwidth() - self.btns.winfo_reqwidth() - 40
+        self.status_lbl.config(wraplength=max(120, room))
+
+    def _fit_window(self, grow=False):
+        """Minimum window size = what the content really needs (the screen map can't be squeezed away).
+        Grows the window if it is currently smaller than that."""
+        if not hasattr(self, "head"):
+            return
+        self.root.update_idletasks()
+        minw = self.title_lbl.winfo_reqwidth() + self.btns.winfo_reqwidth() + 120 + 36 + 28
+        minw = max(minw, 560)
+        minh = self.root.winfo_reqheight()
+        self.root.minsize(minw, minh)
         if grow and self.root.state() == "normal":
-            self.root.update_idletasks()
-            if self.root.winfo_height() < minh:
-                self.root.geometry(f"{self.root.winfo_width()}x{minh}")
+            w, h = self.root.winfo_width(), self.root.winfo_height()
+            if w < minw or h < minh:
+                self.root.geometry(f"{max(w, minw)}x{max(h, minh)}")
 
     def _toggle_log(self):
         self.log_open = not self.log_open
@@ -478,24 +592,22 @@ class App:
         t.columnconfigure(0, weight=1)
         t.rowconfigure(1, weight=1)
 
-        # wallpaper link (used by every screen without a link of its own)
+        # wallpaper link: URL / Database / Key (used by every screen without a link of its own)
         row = ttk.Frame(t)
         row.grid(row=0, column=0, sticky="ew")
-        row.columnconfigure(1, weight=1)
-        ttk.Label(row, text="Wallpaper", font=(FONT, 10, "bold")).grid(row=0, column=0, padx=(0, 12))
-        self.url_box = ttk.Combobox(row, textvariable=self.url_var, values=self.cfg["recent_urls"])
-        self.url_box.grid(row=0, column=1, sticky="ew")
-        ttk.Button(row, text="Browse…", command=lambda: self._pick_html(self.url_var)
-                   ).grid(row=0, column=2, padx=(8, 0))
+        row.columnconfigure(0, weight=1)
+        self.url_fields = LinkFields(row, browse=lambda: self._pick_html(self.url_var))
+        self.url_fields.grid(row=0, column=0, sticky="ew")
+        self.url_fields.set_var(self.url_var)
         self.url_hint = ttk.Label(row, text="", foreground=STATE_FG["error"])   # only shown when there is a problem
-        self.url_hint.grid(row=1, column=1, sticky="w", pady=(2, 0))
+        self.url_hint.grid(row=1, column=0, sticky="w", pady=(2, 0))
 
         # map + selected screen
         mid = ttk.Frame(t)
         mid.grid(row=1, column=0, sticky="nsew", pady=(6, 0))
         mid.columnconfigure(0, weight=1)
         mid.rowconfigure(0, weight=1)
-        self.map = tk.Canvas(mid, height=150, highlightthickness=0, bg=self.bg)
+        self.map = tk.Canvas(mid, height=120, highlightthickness=0, bg=self.bg)
         self.map.grid(row=0, column=0, sticky="nsew", pady=(2, 8))
         self.map.bind("<Configure>", lambda e: self.redraw_map())
         self.map.bind("<Button-1>", self._map_click)
@@ -508,13 +620,6 @@ class App:
         self.det_show.grid(row=0, column=0, sticky="w")
         self.det_sound = ttk.Checkbutton(det, text="Play sound", style=self.switch)
         self.det_sound.grid(row=0, column=1, sticky="w", padx=(24, 0))
-        ttk.Label(det, text="Custom link").grid(row=1, column=0, sticky="w", pady=(10, 0), padx=(0, 10))
-        self.det_url = ttk.Entry(det)
-        self.det_url.grid(row=1, column=1, sticky="ew", pady=(10, 0))
-        ttk.Button(det, text="Browse…", command=lambda: self._pick_html(self._cur()["url"])
-                   ).grid(row=1, column=2, padx=(8, 0), pady=(10, 0))
-        self.det_hint = ttk.Label(det, text="", foreground="gray")
-        self.det_hint.grid(row=2, column=1, sticky="w")
 
     # ------------------------------------------------------------- settings
     def open_settings(self):
@@ -685,7 +790,6 @@ class App:
         v = self._cur()
         self.det_title.config(text=f" {m.name} · {m.width}×{m.height}" + ("  ★ primary " if m.primary else " "))
         self.det_show.config(variable=v["show"])
-        self.det_url.config(textvariable=v["url"])
         self.det_sound.config(variable=v["sound"])
         self._changed()
 
@@ -746,8 +850,6 @@ class App:
             v = self._cur()
             on = v["show"].get()
             self.det_sound.state(["!disabled"] if on else ["disabled"])
-            blank = not v["url"].get().strip()
-            self.det_hint.config(text="Blank = uses the main wallpaper" if blank else "")
         if not self.url_var.get().strip():
             self.url_hint.config(text="Paste a link (https://…) or choose an HTML file.")
         else:
@@ -759,10 +861,6 @@ class App:
     def _set_all(self, key, value):
         for v in self.screen_vars.values():
             v[key].set(value)
-
-    def _copy_url_all(self):
-        url = self._cur()["url"].get()
-        self._set_all("url", url)
 
     def _is_dirty(self):
         if self.applied is None:
@@ -785,7 +883,9 @@ class App:
             self.stop_btn.pack(side="left", padx=(0, 8), before=self.main_btn)
         elif not show_stop and self._stop_shown:
             self.stop_btn.pack_forget()
-        self._stop_shown = show_stop
+        changed, self._stop_shown = show_stop != self._stop_shown, show_stop
+        if changed:
+            self._fit_window(grow=True)
         if self.settings_apply is not None and self.settings_apply.winfo_exists():
             if show_stop:                      # running with unapplied edits
                 self.settings_apply.pack(side="right", padx=(0, 8))
@@ -822,7 +922,7 @@ class App:
                 s = C.screen_setting(self.cfg, m.device, m.primary)
                 v = {"show": tk.BooleanVar(value=s["show"]),
                      "sound": tk.BooleanVar(value=s["sound"] and bool(self.cfg["sound_enabled"])),
-                     "url": tk.StringVar(value=s["url"])}
+                     "url": tk.StringVar(value="")}
                 for var in v.values():
                     var.trace_add("write", lambda *a: self._changed())
                 self.screen_vars[m.device] = v
@@ -928,7 +1028,6 @@ class App:
                 return
         recent = [u for u in [cfg["url"], *cfg.get("recent_urls", [])] if u]
         cfg["recent_urls"] = list(dict.fromkeys(recent))[:8]
-        self.url_box.config(values=cfg["recent_urls"])
         self.cfg = cfg
         self.applied = dict(cfg)
         try:
